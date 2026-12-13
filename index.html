@@ -32,7 +32,10 @@ button{font:inherit;font-weight:500;min-height:44px;padding:0 16px;border-radius
 button.pri{background:var(--acc);color:#001417;border-color:var(--acc);font-weight:700}
 button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--hot);outline-offset:2px}
 .btns{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 12px}
-#cam{width:100%;height:110px;object-fit:cover;border-radius:8px;transform:scaleX(-1);background:#06090a;display:none;margin-bottom:12px}
+#cam{position:fixed;left:0;top:0;width:2px;height:2px;opacity:0;pointer-events:none}
+#pipbox{position:fixed;left:10px;bottom:10px;display:none;gap:10px;align-items:flex-end;background:var(--sheet);border:1px solid var(--line);border-radius:12px;padding:8px;max-width:calc(100vw - 20px)}
+#pip{width:160px;border-radius:8px;background:#06090a;display:block}
+#camname{font-size:12px;color:var(--dim);margin:0 0 6px;max-width:160px}
 #read{font-size:13px;color:var(--dim);margin:0 0 10px}
 #hinge{position:fixed;left:0;right:0;border-top:1px dashed var(--hot);pointer-events:none;display:none}
 #start{position:fixed;inset:0;display:grid;place-items:center;padding:20px;background:rgba(0,0,0,.6);overflow:auto}
@@ -48,12 +51,13 @@ li{margin:4px 0}
 <body>
 <canvas id="gl"></canvas>
 <div id="hinge"></div>
+<video id="cam" playsinline muted></video>
+<div id="pipbox"><canvas id="pip" width="160" height="120"></canvas><div><p id="camname">Camera</p><button id="swcam">Switch camera</button></div></div>
 <div id="hud"><span id="dot"></span><span id="status">Starting…</span></div>
 <button id="gear" aria-label="Settings"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg></button>
 
 <div id="sheet" role="dialog" aria-label="Settings">
   <h2>Stage settings <button id="close">Done</button></h2>
-  <video id="cam" playsinline muted></video>
   <p id="read">Eye position appears here.</p>
   <div class="btns">
     <button id="recenter" class="pri">Recenter</button>
@@ -257,20 +261,47 @@ function camPose(){
   default:return{p:V(-W/2+e,0,0).addScaledVector(w,Hw/2),r:X,u:w,f:nw};
  }
 }
-const video=$('cam');
+const video=$('cam'),det=document.createElement('canvas'),dctx=det.getContext('2d'),pip=$('pip'),pctx=pip.getContext('2d');
+let devs=[],devIdx=0,stream=null,everSeen=false,rotTry=0,lastRotSwitch=0,starting=false;
+// draw the camera frame turned by the rotation setting, so the detector always sees an upright face
+function grab(){
+ const r=(+S.rot)%360,vw=video.videoWidth,vh=video.videoHeight,sw=r%180?vh:vw,sh=r%180?vw:vh;
+ if(det.width!==sw||det.height!==sh){det.width=sw;det.height=sh}
+ dctx.setTransform(1,0,0,1,sw/2,sh/2);dctx.rotate(r*Math.PI/180);dctx.drawImage(video,-vw/2,-vh/2);
+ return det;
+}
+function drawPip(L){
+ if($('pipbox').style.display!=='flex')return;
+ const w=160,h=Math.round(160*det.height/det.width);
+ if(pip.height!==h)pip.height=h;
+ pctx.save();pctx.translate(w,0);pctx.scale(-1,1);pctx.drawImage(det,0,0,w,h);pctx.restore();
+ if(L){pctx.fillStyle='#5ff2ff';[L[468],L[473]].forEach(p=>{pctx.beginPath();pctx.arc((1-p.x)*w,p.y*h,3.5,0,7);pctx.fill()})}
+}
+function syncCtrl(id){const el=$('c_'+id);if(el)el.value=S[id]}
 function track(now){
- if(!lm||video.readyState<2||video.currentTime===lastVT)return;
+ if(!lm||video.readyState<2||!video.videoWidth||video.currentTime===lastVT)return;
  lastVT=video.currentTime;
- let res;try{res=lm.detectForVideo(video,now)}catch(e){return}
+ const img=grab();
+ let res;try{res=lm.detectForVideo(img,now)}catch(e){setStatus('Tracker error: '+e.message,'warn');return}
  const L=res.faceLandmarks&&res.faceLandmarks[0];
- if(!L){if(now-lastSeen>700)setStatus('Looking for your face…','warn');return}
+ drawPip(L);
+ if(!L){
+  if(now-lastSeen>700){
+   if(!everSeen&&rotTry<3&&now-lastRotSwitch>1800){
+    rotTry++;lastRotSwitch=now;S.rot=String((+S.rot+90)%360);syncCtrl('rot');
+    setStatus('No face yet. Trying the camera image turned '+S.rot+'°…','warn');return;
+   }
+   setStatus(everSeen?'Lost your face. Check the preview, bottom left.':'No face found. Check the preview, or tap Switch camera.','warn');
+  }
+  return;
+ }
+ if(!everSeen){everSeen=true;save()}
  if(now-lastSeen>700)setStatus('Tracking your eyes','on');
  lastSeen=now;
- const a=L[468],b=L[473],asp=video.videoHeight/video.videoWidth,T=Math.tan(S.fov*Math.PI/360);
+ const a=L[468],b=L[473],asp=det.height/det.width,T=Math.tan(S.fov*Math.PI/360);
  const ipd=Math.hypot(a.x-b.x,(a.y-b.y)*asp);
  const dist=Math.min(1200,Math.max(150,63/(ipd*2*T)));
  let tx=(.5-(a.x+b.x)/2)*2*T,ty=(.5-(a.y+b.y)/2)*2*T*asp;
- for(let i=0;i<(+S.rot)/90;i++)[tx,ty]=[-ty,tx];
  if(S.fx)tx=-tx;if(S.fy)ty=-ty;
  const P=camPose();
  raw.copy(P.p).addScaledVector(P.f,dist).addScaledVector(P.r,tx*dist).addScaledVector(P.u,ty*dist);
@@ -285,23 +316,49 @@ canvas.addEventListener('pointerdown',e=>canvas.dispatchEvent(new PointerEvent('
 
 function setStatus(t,c=''){$('status').textContent=t;$('dot').className=c}
 
+async function openStream(){
+ if(stream)stream.getTracks().forEach(t=>t.stop());
+ const v=S.dev?{deviceId:{exact:S.dev},width:{ideal:640},height:{ideal:480}}:{facingMode:'user',width:{ideal:640},height:{ideal:480}};
+ try{stream=await navigator.mediaDevices.getUserMedia({video:v,audio:false})}
+ catch(e){
+  if(!S.dev)throw e;
+  S.dev='';save();
+  stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:{ideal:640},height:{ideal:480}},audio:false});
+ }
+ video.srcObject=stream;await video.play();
+ const id=stream.getVideoTracks()[0].getSettings().deviceId;
+ devs=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='videoinput');
+ devIdx=Math.max(0,devs.findIndex(d=>d.deviceId===id));
+ $('camname').textContent=`${(devs[devIdx]&&devs[devIdx].label)||'Camera'} (${devIdx+1} of ${devs.length})`;
+ everSeen=false;rotTry=0;lastRotSwitch=performance.now();lastSeen=0;filt.forEach(f=>f.x=null);
+}
+async function switchCam(){
+ if(devs.length<2){setStatus('Only one camera found','warn');return}
+ devIdx=(devIdx+1)%devs.length;S.dev=devs[devIdx].deviceId;save();
+ try{await openStream();setStatus('Switched camera. Looking for your face…','warn')}
+ catch(e){setStatus('Could not open that camera: '+(e.message||e.name),'warn')}
+}
 async function startCam(){
+ if(starting)return;starting=true;
  setStatus('Asking for the camera…','warn');
  try{
-  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)throw new Error('no camera API');
-  const stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:{ideal:640},height:{ideal:480}},audio:false});
-  video.srcObject=stream;await video.play();video.style.display='block';
-  setStatus('Loading the face tracker…','warn');
-  const mp=await import(MP+'/vision_bundle.mjs');
-  const fs=await mp.FilesetResolver.forVisionTasks(MP+'/wasm');
-  const opt=d=>({baseOptions:{modelAssetPath:MODEL,delegate:d},runningMode:'VIDEO',numFaces:1});
-  try{lm=await mp.FaceLandmarker.createFromOptions(fs,opt('GPU'))}catch(e){lm=await mp.FaceLandmarker.createFromOptions(fs,opt('CPU'))}
-  mode='camera';filt.forEach(f=>f.x=null);
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)throw new Error('this page has no camera access');
+  await openStream();
+  mode='camera';
+  if(!lm){
+   setStatus('Loading the face tracker (about 13 MB)…','warn');
+   const mp=await import(MP+'/vision_bundle.mjs');
+   const fs=await mp.FilesetResolver.forVisionTasks(MP+'/wasm');
+   const opt=d=>({baseOptions:{modelAssetPath:MODEL,delegate:d},runningMode:'VIDEO',numFaces:1,minFaceDetectionConfidence:.3,minFacePresenceConfidence:.3,minTrackingConfidence:.3});
+   try{lm=await mp.FaceLandmarker.createFromOptions(fs,opt('CPU'))}catch(e){lm=await mp.FaceLandmarker.createFromOptions(fs,opt('GPU'))}
+  }
+  lastRotSwitch=performance.now();
   setStatus('Looking for your face…','warn');
  }catch(e){
   mode='touch';
-  setStatus('Camera not available here, so drag to move your viewpoint','');
+  setStatus('Camera problem: '+(e.message||e.name)+'. Drag to move your viewpoint instead.','warn');
  }
+ starting=false;
 }
 
 /* ---------- UI ---------- */
@@ -311,6 +368,7 @@ $('gear').addEventListener('click',()=>openSheet(true));
 $('close').addEventListener('click',()=>openSheet(false));
 $('recenter').addEventListener('click',()=>{if(mode==='camera'){bias-=eye.x;filt[0].x=null}else{tgt.copy(HOME);lastInput=-1e9}});
 $('usecam').addEventListener('click',startCam);
+$('swcam').addEventListener('click',switchCam);
 $('full').addEventListener('click',()=>{const d=document.documentElement;try{(d.requestFullscreen?d.requestFullscreen():Promise.reject()).catch(()=>setStatus('Fullscreen is blocked here','warn'))}catch(e){}});
 $('reset').addEventListener('click',()=>{S={...DEF};bias=0;save();renderCtrls();rebuild()});
 const go=cam=>{$('start').style.display='none';const d=document.documentElement;try{d.requestFullscreen&&d.requestFullscreen().catch(()=>{})}catch(e){}if(cam)startCam();else setStatus('Touch mode: drag to move your viewpoint','')};
@@ -330,8 +388,11 @@ let frames=0;
 function loop(now){
  requestAnimationFrame(loop);
  const t=now/1000;
- if(mode==='camera')track(now);
- else{
+ if(mode==='camera'){
+  const show=$('sheet').classList.contains('open')||now-lastSeen>700?'flex':'none';
+  if($('pipbox').style.display!==show)$('pipbox').style.display=show;
+  track(now);
+ }else{
   if(now-lastInput>3500&&!reduce)tgt.set(Math.sin(t*.45)*150,240+Math.sin(t*.31)*60,380);
   eye.lerp(tgt,.12);
  }
