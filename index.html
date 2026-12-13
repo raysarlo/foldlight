@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Foldlight</title>
+<meta name="claude:search" content="Foldlight is a glasses-free hologram viewer for a half-folded phone. Held sideways like a small laptop, the top and bottom halves of the screen become the back wall and floor of a glowing 3D stage that shifts with your head. Head tracking uses the front camera, with touch drag as a fallback. Similar to head-tracked parallax and off-axis projection demos.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--acc:#5ff2ff;--hot:#ff5ca8;--ink:#e6fbff;--dim:#8fb1b9;--sheet:rgba(6,16,20,.93);--line:rgba(95,242,255,.25)}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:#000;color:var(--ink);font:16px/1.5 "Inter Tight",system-ui,sans-serif;overflow:hidden}
+#gl{position:fixed;inset:0;width:100vw;height:100vh;display:block;touch-action:none}
+#hud{position:fixed;top:12px;left:14px;display:flex;gap:8px;align-items:center;font-size:13px;color:var(--dim);pointer-events:none;max-width:calc(100vw - 80px)}
+#dot{flex:none;width:9px;height:9px;border-radius:50%;background:#555}
+#dot.on{background:var(--acc);box-shadow:0 0 10px var(--acc)}
+#dot.warn{background:#ffb347}
+#gear{position:fixed;top:6px;right:8px;width:44px;height:44px;padding:0;border-radius:50%;background:rgba(0,0,0,.55);display:grid;place-items:center}
+#sheet{position:fixed;top:6px;right:8px;width:min(340px,calc(100vw - 16px));max-height:calc(100vh - 12px);overflow:auto;background:var(--sheet);border:1px solid var(--line);border-radius:14px;padding:14px 16px;display:none;backdrop-filter:blur(8px)}
+#sheet.open{display:block}
+h2{font-size:16px;margin:0 0 12px;display:flex;justify-content:space-between;align-items:center}
+h2 button{min-height:36px;padding:0 12px}
+.row{display:grid;gap:2px;margin:0 0 10px;font-size:14px}
+.row span{display:flex;justify-content:space-between;color:var(--dim)}
+.row b{color:var(--ink);font-weight:500}
+input[type=range]{width:100%;accent-color:var(--acc);height:30px;margin:0}
+select{font:inherit;font-size:16px;background:#0b1d22;color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:6px 8px;min-height:44px;width:100%}
+.chk{display:flex;gap:10px;align-items:center;min-height:40px;font-size:14px}
+input[type=checkbox]{width:20px;height:20px;accent-color:var(--acc);margin:0}
+button{font:inherit;font-weight:500;min-height:44px;padding:0 16px;border-radius:10px;border:1px solid var(--line);background:#0b1d22;color:var(--ink);cursor:pointer}
+button.pri{background:var(--acc);color:#001417;border-color:var(--acc);font-weight:700}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--hot);outline-offset:2px}
+.btns{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 12px}
+#cam{width:100%;height:110px;object-fit:cover;border-radius:8px;transform:scaleX(-1);background:#06090a;display:none;margin-bottom:12px}
+#read{font-size:13px;color:var(--dim);margin:0 0 10px}
+#hinge{position:fixed;left:0;right:0;border-top:1px dashed var(--hot);pointer-events:none;display:none}
+#start{position:fixed;inset:0;display:grid;place-items:center;padding:20px;background:rgba(0,0,0,.6);overflow:auto}
+#start .box{max-width:540px;background:rgba(0,0,0,.55);padding:20px;border-radius:16px}
+h1{font-size:clamp(34px,7vw,52px);line-height:1.05;margin:0 0 8px;font-weight:700;color:var(--acc)}
+#start p{color:var(--dim);margin:0 0 14px}
+ol{padding-left:22px;margin:0 0 18px}
+li{margin:4px 0}
+.note{font-size:13px;color:var(--dim);margin:12px 0 0}
+.tip{font-size:13px;color:var(--dim);margin:0 0 4px}
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<div id="hinge"></div>
+<div id="hud"><span id="dot"></span><span id="status">Starting…</span></div>
+<button id="gear" aria-label="Settings"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg></button>
+
+<div id="sheet" role="dialog" aria-label="Settings">
+  <h2>Stage settings <button id="close">Done</button></h2>
+  <video id="cam" playsinline muted></video>
+  <p id="read">Eye position appears here.</p>
+  <div class="btns">
+    <button id="recenter" class="pri">Recenter</button>
+    <button id="usecam">Use camera</button>
+    <button id="full">Fullscreen</button>
+    <button id="reset">Reset</button>
+  </div>
+  <div id="ctrls"></div>
+  <p class="tip">Recenter: sit straight in front of the hinge and tap it.</p>
+  <p class="tip">Objects drifting the wrong way when you move? Flip left/right or up/down.</p>
+  <p class="tip">Hinge position: line the pink dashes up with the real crease.</p>
+</div>
+
+<div id="start">
+  <div class="box">
+    <h1>Foldlight</h1>
+    <p>A glasses-free hologram stage for a half-folded phone. The top half of the screen becomes the back wall and the bottom half becomes the floor.</p>
+    <ol>
+      <li>Turn the phone sideways and fold it like a small laptop, with the hinge running across the middle.</li>
+      <li>Tap Start and allow the camera.</li>
+      <li>Sit about 40 cm back and move your head slowly.</li>
+    </ol>
+    <div class="btns">
+      <button id="go" class="pri">Start with camera</button>
+      <button id="gotouch">Use touch instead</button>
+    </div>
+    <p class="note">The camera only tracks where your eyes are, on the phone. Nothing is recorded or sent anywhere.</p>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+{
+const $=id=>document.getElementById(id);
+const V=(x=0,y=0,z=0)=>new THREE.Vector3(x,y,z);
+const MP='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
+const MODEL='https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
+const KEY='foldlight.v1';
+const DEF={scene:'holo',fold:100,width:155,hinge:50,cam:'wl',rot:'0',fov:70,fx:false,fy:false};
+let S={...DEF};
+try{Object.assign(S,JSON.parse(localStorage.getItem(KEY)||'{}'))}catch(e){}
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
+
+const CTRL=[
+ {id:'scene',type:'select',label:'Scene',opts:[['holo','Hologram'],['cube','Depth cubes'],['orbit','Orbit']]},
+ {id:'fold',label:'Fold angle',min:90,max:180,step:1,unit:'°'},
+ {id:'width',label:'Screen width',min:110,max:200,step:1,unit:' mm'},
+ {id:'hinge',label:'Hinge position',min:35,max:65,step:.5,unit:'%'},
+ {id:'cam',type:'select',label:'Selfie camera is on',opts:[['wl','Top half, left edge'],['wr','Top half, right edge'],['wt','Top half, top edge'],['fl','Bottom half, left edge'],['fr','Bottom half, right edge']]},
+ {id:'rot',type:'select',label:'Camera image rotation',opts:[['0','0°'],['90','90°'],['180','180°'],['270','270°']]},
+ {id:'fov',label:'Camera field of view',min:45,max:100,step:1,unit:'°'},
+ {id:'fx',type:'check',label:'Flip left/right'},
+ {id:'fy',type:'check',label:'Flip up/down'}
+];
+function renderCtrls(){
+ $('ctrls').innerHTML=CTRL.map(c=>c.type==='select'
+  ?`<label class="row"><span>${c.label}</span><select id="c_${c.id}">${c.opts.map(o=>`<option value="${o[0]}">${o[1]}</option>`).join('')}</select></label>`
+  :c.type==='check'
+  ?`<label class="chk"><input type="checkbox" id="c_${c.id}">${c.label}</label>`
+  :`<label class="row"><span>${c.label}<b id="v_${c.id}"></b></span><input type="range" id="c_${c.id}" min="${c.min}" max="${c.max}" step="${c.step}"></label>`).join('');
+ CTRL.forEach(c=>{
+  const el=$('c_'+c.id);
+  if(c.type==='check')el.checked=!!S[c.id];else el.value=S[c.id];
+  if(!c.type)$('v_'+c.id).textContent=S[c.id]+c.unit;
+  el.addEventListener('input',()=>{
+   S[c.id]=c.type==='check'?el.checked:c.type==='select'?el.value:+el.value;
+   if(!c.type)$('v_'+c.id).textContent=S[c.id]+c.unit;
+   save();rebuild();
+  });
+ });
+}
+renderCtrls();
+
+/* ---------- renderer ---------- */
+const canvas=$('gl');
+const R=new THREE.WebGLRenderer({canvas,antialias:true});
+R.setClearColor(0x000000,1);
+R.setScissorTest(true);
+const scene=new THREE.Scene();
+const room=new THREE.Group(),stage=new THREE.Group();
+scene.add(room,stage);
+const camW=new THREE.PerspectiveCamera(),camF=new THREE.PerspectiveCamera();
+[camW,camF].forEach(c=>{c.near=5;c.far=6000});
+
+const holoList=[];
+function holoMat(col,gain=1){
+ const m=new THREE.ShaderMaterial({
+  uniforms:{c:{value:new THREE.Color(col)},t:{value:0},g:{value:gain}},
+  vertexShader:'varying vec3 vN;varying vec3 vV;varying float vY;void main(){vec4 wp=modelMatrix*vec4(position,1.);vY=wp.y;vN=normalize(mat3(modelMatrix)*normal);vV=normalize(cameraPosition-wp.xyz);gl_Position=projectionMatrix*viewMatrix*wp;}',
+  fragmentShader:'uniform vec3 c;uniform float t;uniform float g;varying vec3 vN;varying vec3 vV;varying float vY;void main(){float f=pow(1.-abs(dot(normalize(vN),vV)),2.);float s=.65+.35*sin(vY*1.3-t*4.);gl_FragColor=vec4(c*(f*1.7+.12)*s*g,1.);}',
+  transparent:true,blending:THREE.AdditiveBlending,depthWrite:false,side:THREE.DoubleSide});
+ holoList.push(m);return m;
+}
+const glow=(col,op=1)=>new THREE.MeshBasicMaterial({color:col,transparent:true,opacity:op,blending:THREE.AdditiveBlending,depthWrite:false,side:THREE.DoubleSide});
+const beamMat=new THREE.ShaderMaterial({uniforms:{c:{value:new THREE.Color('#5ff2ff')}},
+ vertexShader:'varying vec2 vU;void main(){vU=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+ fragmentShader:'uniform vec3 c;varying vec2 vU;void main(){gl_FragColor=vec4(c*pow(1.-vU.y,2.)*.22,1.);}',
+ transparent:true,blending:THREE.AdditiveBlending,depthWrite:false,side:THREE.DoubleSide});
+
+/* ---------- geometry of the folded screen (mm) ---------- */
+const G={W:155,Hw:70,Hf:70,w:V(0,1,0),nw:V(0,0,1),hingePx:0};
+function geo(){
+ const iw=innerWidth,ih=innerHeight,mm=S.width/iw;
+ G.hingePx=ih*S.hinge/100;
+ G.W=S.width;G.Hw=G.hingePx*mm;G.Hf=(ih-G.hingePx)*mm;
+ const ph=(S.fold-90)*Math.PI/180;
+ G.w.set(0,Math.cos(ph),-Math.sin(ph));
+ G.nw.set(0,Math.sin(ph),Math.cos(ph));
+}
+
+/* ---------- deep room ---------- */
+function lines(P,C){
+ const g=new THREE.BufferGeometry();
+ g.setAttribute('position',new THREE.Float32BufferAttribute(P,3));
+ g.setAttribute('color',new THREE.Float32BufferAttribute(C,3));
+ return new THREE.LineSegments(g,new THREE.LineBasicMaterial({vertexColors:true,transparent:true,blending:THREE.AdditiveBlending,depthWrite:false}));
+}
+function buildRoom(){
+ room.clear();
+ const P=[],C=[],col=new THREE.Color('#2fd0e0'),hx=G.W/2,H=G.Hw,Hf=G.Hf;
+ const D=Math.max(240,G.W*1.5),PD=Math.max(130,Hf*1.8),st=G.W/10;
+ const seg=(a,b,fa,fb)=>{P.push(...a,...b);C.push(col.r*fa,col.g*fa,col.b*fa,col.r*fb,col.g*fb,col.b*fb)};
+ const fz=z=>.85*Math.exp(z/(D*.5)),fy=y=>.85*Math.exp(y/(PD*.45));
+ // tunnel behind the upright half
+ for(let z=0;z>=-D-.1;z-=st){const f=fz(z);seg([-hx,0,z],[hx,0,z],f,f);seg([-hx,H,z],[hx,H,z],f*.6,f*.6);seg([-hx,0,z],[-hx,H,z],f*.7,f*.7);seg([hx,0,z],[hx,H,z],f*.7,f*.7)}
+ for(let x=-hx;x<=hx+.1;x+=st){seg([x,0,0],[x,0,-D],.85,fz(-D));seg([x,H,0],[x,H,-D],.5,fz(-D)*.5);seg([x,0,-D],[x,H,-D],fz(-D),fz(-D))}
+ for(let y=st;y<H-.1;y+=st){seg([-hx,y,0],[-hx,y,-D],.55,fz(-D)*.55);seg([hx,y,0],[hx,y,-D],.55,fz(-D)*.55);seg([-hx,y,-D],[hx,y,-D],fz(-D),fz(-D))}
+ // pit under the flat half
+ for(let y=0;y>=-PD-.1;y-=st){const f=fy(y);seg([-hx,y,0],[hx,y,0],f,f);seg([-hx,y,0],[-hx,y,Hf],f,f);seg([hx,y,0],[hx,y,Hf],f,f)}
+ for(let x=-hx;x<=hx+.1;x+=st){seg([x,0,0],[x,-PD,0],.8,fy(-PD));seg([x,-PD,0],[x,-PD,Hf],fy(-PD),fy(-PD))}
+ for(let z=0;z<=Hf+.1;z+=st){seg([-hx,0,z],[-hx,-PD,z],.8,fy(-PD));seg([hx,0,z],[hx,-PD,z],.8,fy(-PD));seg([-hx,-PD,z],[hx,-PD,z],fy(-PD),fy(-PD))}
+ room.add(lines(P,C));
+}
+
+/* ---------- stage content ---------- */
+let spin=[],parts=null,moons=[];
+function pedestal(g){
+ [0,1,2].forEach(i=>{const r=new THREE.Mesh(new THREE.RingGeometry(13+i*7,14.2+i*7,72),glow(i?'#2fd0e0':'#5ff2ff',.9-i*.28));r.rotation.x=-Math.PI/2;r.position.y=.4;g.add(r)});
+ const disc=new THREE.Mesh(new THREE.CircleGeometry(13,48),glow('#5ff2ff',.12));disc.rotation.x=-Math.PI/2;disc.position.y=.3;g.add(disc);
+ const beam=new THREE.Mesh(new THREE.CylinderGeometry(9,14,70,48,1,true),beamMat);beam.position.y=35;g.add(beam);
+}
+function buildStage(){
+ stage.clear();holoList.length=0;spin=[];parts=null;moons=[];
+ const cz=Math.min(G.Hf*.5,45),g=new THREE.Group();g.position.set(0,0,cz);stage.add(g);
+ if(S.scene==='holo'){
+  pedestal(g);
+  const k=new THREE.Mesh(new THREE.TorusKnotGeometry(10.5,3.3,180,22),holoMat('#5ff2ff'));k.position.y=32;g.add(k);spin.push([k,.5,.8]);
+  const core=new THREE.Mesh(new THREE.IcosahedronGeometry(4,1),holoMat('#ff5ca8',1.3));core.position.y=32;g.add(core);spin.push([core,-1.2,.4]);
+  const n=160,pos=new Float32Array(n*3);
+  for(let i=0;i<n;i++){const a=Math.random()*6.283,r=Math.sqrt(Math.random())*16;pos[i*3]=Math.cos(a)*r;pos[i*3+1]=Math.random()*70;pos[i*3+2]=Math.sin(a)*r}
+  const pg=new THREE.BufferGeometry();pg.setAttribute('position',new THREE.BufferAttribute(pos,3));
+  parts=new THREE.Points(pg,new THREE.PointsMaterial({color:'#9ff8ff',size:1.3,transparent:true,opacity:.8,blending:THREE.AdditiveBlending,depthWrite:false}));g.add(parts);
+ }else if(S.scene==='cube'){
+  const cube=(s,col,x,y,z,par)=>{const b=new THREE.BoxGeometry(s,s,s);const m=new THREE.Mesh(b,glow(col,.08));const e=new THREE.LineSegments(new THREE.EdgesGeometry(b),new THREE.LineBasicMaterial({color:col}));m.add(e);m.position.set(x,y,z);par.add(m);return m};
+  cube(34,'#5ff2ff',0,17,0,g);
+  cube(30,'#ff5ca8',-G.W*.22,15,-cz-70,stage);
+  cube(30,'#ffd25f',G.W*.22,-40,G.Hf*.5-cz,g);
+  const ax=new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.PlaneGeometry(G.W*.9,1)),new THREE.LineBasicMaterial({color:'#2fd0e0'}));ax.visible=false;g.add(ax);
+ }else{
+  pedestal(g);
+  const p=new THREE.Mesh(new THREE.SphereGeometry(11,48,32),holoMat('#5ff2ff'));p.position.y=34;g.add(p);spin.push([p,.4,0]);
+  const ring=new THREE.Mesh(new THREE.RingGeometry(16,22,96),glow('#ff5ca8',.35));ring.position.y=34;ring.rotation.x=-Math.PI/2+.45;g.add(ring);
+  [[27,3,'#ffd25f',.9,.3],[36,2.2,'#ff5ca8',.55,-.5],[46,2.6,'#9ff8ff',.35,.2]].forEach(([r,s,c,sp,tilt])=>{
+   const piv=new THREE.Group();piv.position.y=34;piv.rotation.z=tilt;g.add(piv);
+   const m=new THREE.Mesh(new THREE.SphereGeometry(s,20,14),holoMat(c,1.4));m.position.x=r;piv.add(m);
+   const orb=new THREE.Mesh(new THREE.RingGeometry(r-.25,r+.25,128),glow(c,.25));orb.rotation.x=-Math.PI/2;piv.add(orb);
+   moons.push([piv,sp]);
+  });
+ }
+}
+function rebuild(){geo();buildRoom();buildStage();placeHinge()}
+
+/* ---------- off-axis (Kooima) projection ---------- */
+const vr=V(),vu=V(),vn=V(),va=V(),vb=V(),vc=V(),M=new THREE.Matrix4();
+function frustum(cam,pa,pb,pc,pe){
+ vr.subVectors(pb,pa).normalize();vu.subVectors(pc,pa).normalize();vn.crossVectors(vr,vu).normalize();
+ va.subVectors(pa,pe);vb.subVectors(pb,pe);vc.subVectors(pc,pe);
+ const d=Math.max(-va.dot(vn),1),k=cam.near/d;
+ cam.projectionMatrix.makePerspective(vr.dot(va)*k,vr.dot(vb)*k,vu.dot(vc)*k,vu.dot(va)*k,cam.near,cam.far);
+ cam.projectionMatrixInverse.copy(cam.projectionMatrix).invert();
+ M.makeBasis(vr,vu,vn);cam.quaternion.setFromRotationMatrix(M);cam.position.copy(pe);cam.updateMatrixWorld(true);
+}
+
+/* ---------- eye: tracking, touch, idle ---------- */
+const HOME=V(0,260,380);
+const eye=HOME.clone(),tgt=HOME.clone(),raw=V();
+let mode='touch',bias=0,lastInput=-1e9,lastSeen=0,lastVT=-1,lm=null;
+class OneEuro{constructor(mc=1.1,b=.015,dc=1){this.mc=mc;this.b=b;this.dc=dc;this.x=null;this.dx=0;this.t=0}
+ a(c,dt){const r=6.2832*c*dt;return r/(r+1)}
+ f(x,t){if(this.x===null){this.x=x;this.t=t;return x}const dt=Math.max((t-this.t)/1000,1e-3);this.t=t;
+  this.dx+=this.a(this.dc,dt)*((x-this.x)/dt-this.dx);this.x+=this.a(this.mc+this.b*Math.abs(this.dx),dt)*(x-this.x);return this.x}}
+const filt=[new OneEuro(),new OneEuro(),new OneEuro()];
+
+function camPose(){
+ const {W,Hw,Hf,w,nw}=G,e=6,X=V(1,0,0);
+ switch(S.cam){
+  case 'wr':return{p:V(W/2-e,0,0).addScaledVector(w,Hw/2),r:X,u:w,f:nw};
+  case 'wt':return{p:V(0,0,0).addScaledVector(w,Hw-e),r:X,u:w,f:nw};
+  case 'fl':return{p:V(-W/2+e,0,Hf/2),r:X,u:V(0,0,-1),f:V(0,1,0)};
+  case 'fr':return{p:V(W/2-e,0,Hf/2),r:X,u:V(0,0,-1),f:V(0,1,0)};
+  default:return{p:V(-W/2+e,0,0).addScaledVector(w,Hw/2),r:X,u:w,f:nw};
+ }
+}
+const video=$('cam');
+function track(now){
+ if(!lm||video.readyState<2||video.currentTime===lastVT)return;
+ lastVT=video.currentTime;
+ let res;try{res=lm.detectForVideo(video,now)}catch(e){return}
+ const L=res.faceLandmarks&&res.faceLandmarks[0];
+ if(!L){if(now-lastSeen>700)setStatus('Looking for your face…','warn');return}
+ if(now-lastSeen>700)setStatus('Tracking your eyes','on');
+ lastSeen=now;
+ const a=L[468],b=L[473],asp=video.videoHeight/video.videoWidth,T=Math.tan(S.fov*Math.PI/360);
+ const ipd=Math.hypot(a.x-b.x,(a.y-b.y)*asp);
+ const dist=Math.min(1200,Math.max(150,63/(ipd*2*T)));
+ let tx=(.5-(a.x+b.x)/2)*2*T,ty=(.5-(a.y+b.y)/2)*2*T*asp;
+ for(let i=0;i<(+S.rot)/90;i++)[tx,ty]=[-ty,tx];
+ if(S.fx)tx=-tx;if(S.fy)ty=-ty;
+ const P=camPose();
+ raw.copy(P.p).addScaledVector(P.f,dist).addScaledVector(P.r,tx*dist).addScaledVector(P.u,ty*dist);
+ raw.x+=bias;
+ eye.set(filt[0].f(raw.x,now),filt[1].f(raw.y,now),filt[2].f(raw.z,now));
+}
+canvas.addEventListener('pointermove',e=>{
+ if(mode==='camera')return;
+ tgt.set((e.clientX/innerWidth-.5)*520,110+(1-e.clientY/innerHeight)*320,380);lastInput=performance.now();
+});
+canvas.addEventListener('pointerdown',e=>canvas.dispatchEvent(new PointerEvent('pointermove',e)));
+
+function setStatus(t,c=''){$('status').textContent=t;$('dot').className=c}
+
+async function startCam(){
+ setStatus('Asking for the camera…','warn');
+ try{
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)throw new Error('no camera API');
+  const stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:{ideal:640},height:{ideal:480}},audio:false});
+  video.srcObject=stream;await video.play();video.style.display='block';
+  setStatus('Loading the face tracker…','warn');
+  const mp=await import(MP+'/vision_bundle.mjs');
+  const fs=await mp.FilesetResolver.forVisionTasks(MP+'/wasm');
+  const opt=d=>({baseOptions:{modelAssetPath:MODEL,delegate:d},runningMode:'VIDEO',numFaces:1});
+  try{lm=await mp.FaceLandmarker.createFromOptions(fs,opt('GPU'))}catch(e){lm=await mp.FaceLandmarker.createFromOptions(fs,opt('CPU'))}
+  mode='camera';filt.forEach(f=>f.x=null);
+  setStatus('Looking for your face…','warn');
+ }catch(e){
+  mode='touch';
+  setStatus('Camera not available here, so drag to move your viewpoint','');
+ }
+}
+
+/* ---------- UI ---------- */
+function placeHinge(){$('hinge').style.top=G.hingePx+'px'}
+function openSheet(o){$('sheet').classList.toggle('open',o);$('hinge').style.display=o?'block':'none';$('gear').style.display=o?'none':'grid'}
+$('gear').addEventListener('click',()=>openSheet(true));
+$('close').addEventListener('click',()=>openSheet(false));
+$('recenter').addEventListener('click',()=>{if(mode==='camera'){bias-=eye.x;filt[0].x=null}else{tgt.copy(HOME);lastInput=-1e9}});
+$('usecam').addEventListener('click',startCam);
+$('full').addEventListener('click',()=>{const d=document.documentElement;try{(d.requestFullscreen?d.requestFullscreen():Promise.reject()).catch(()=>setStatus('Fullscreen is blocked here','warn'))}catch(e){}});
+$('reset').addEventListener('click',()=>{S={...DEF};bias=0;save();renderCtrls();rebuild()});
+const go=cam=>{$('start').style.display='none';const d=document.documentElement;try{d.requestFullscreen&&d.requestFullscreen().catch(()=>{})}catch(e){}if(cam)startCam();else setStatus('Touch mode: drag to move your viewpoint','')};
+$('go').addEventListener('click',()=>go(true));
+$('gotouch').addEventListener('click',()=>go(false));
+addEventListener('keydown',e=>{if(e.key==='Escape')openSheet(false)});
+
+function resize(){R.setPixelRatio(Math.min(devicePixelRatio||1,2));R.setSize(innerWidth,innerHeight,false);rebuild()}
+addEventListener('resize',resize);
+resize();
+setStatus('Ready','');
+
+/* ---------- loop ---------- */
+const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+const pa=V(),pb=V(),pc=V();
+let frames=0;
+function loop(now){
+ requestAnimationFrame(loop);
+ const t=now/1000;
+ if(mode==='camera')track(now);
+ else{
+  if(now-lastInput>3500&&!reduce)tgt.set(Math.sin(t*.45)*150,240+Math.sin(t*.31)*60,380);
+  eye.lerp(tgt,.12);
+ }
+ holoList.forEach(m=>m.uniforms.t.value=t);
+ if(!reduce){
+  spin.forEach(([o,a,b])=>{o.rotation.y=t*a;o.rotation.x=t*b*.5});
+  moons.forEach(([p,s])=>p.rotation.y=t*s);
+  if(parts){const a=parts.geometry.attributes.position;for(let i=0;i<a.count;i++){let y=a.getY(i)+.15;if(y>70)y=0;a.setY(i,y)}a.needsUpdate=true}
+ }
+ const iw=innerWidth,ih=innerHeight,hp=G.hingePx,{W,Hw,Hf,w}=G;
+ // upright half (top of screen)
+ pa.set(-W/2,0,0);pb.set(W/2,0,0);pc.set(-W/2,0,0).addScaledVector(w,Hw);
+ frustum(camW,pa,pb,pc,eye);
+ R.setViewport(0,ih-hp,iw,hp);R.setScissor(0,ih-hp,iw,hp);R.render(scene,camW);
+ // flat half (bottom of screen)
+ pa.set(-W/2,0,Hf);pb.set(W/2,0,Hf);pc.set(-W/2,0,0);
+ frustum(camF,pa,pb,pc,eye);
+ R.setViewport(0,0,iw,ih-hp);R.setScissor(0,0,iw,ih-hp);R.render(scene,camF);
+ if(++frames%10===0&&$('sheet').classList.contains('open'))$('read').textContent=`Eye: ${eye.x.toFixed(0)}, ${eye.y.toFixed(0)}, ${eye.z.toFixed(0)} mm from the hinge`;
+}
+requestAnimationFrame(loop);
+}
+</script>
+</body>
+</html>
